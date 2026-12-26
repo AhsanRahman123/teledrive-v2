@@ -42,12 +42,17 @@ class LyricsStoreTest {
     }
 
     @Test
-    fun `source order keeps stored order and appends new sources`() {
+    fun `source order keeps stored order and inserts new sources at default place`() {
         val store = store()
         store.setSourceOrder(listOf(LyricsSourceIds.LRCLIB, LyricsSourceIds.UNISON))
         val order = store.sourceOrder()
-        assertEquals(LyricsSourceIds.LRCLIB, order.first())
-        assertEquals(LyricsSourceIds.UNISON, order[1])
+        // 2.1.25: Better Lyrics inserts at its default head
+        // position; stored relative order is preserved.
+        assertEquals(LyricsSourceIds.BETTER_LYRICS, order.first())
+        assertTrue(
+            order.indexOf(LyricsSourceIds.LRCLIB) <
+                order.indexOf(LyricsSourceIds.UNISON)
+        )
         assertTrue(order.containsAll(LyricsSourceIds.DEFAULT_ORDER))
         store.setSourceEnabled(LyricsSourceIds.QQ, false)
         assertTrue(LyricsSourceIds.QQ in store.disabledSources())

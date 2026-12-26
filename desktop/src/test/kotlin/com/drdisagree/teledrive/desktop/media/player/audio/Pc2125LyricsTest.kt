@@ -65,7 +65,7 @@ class Pc2125LyricsTest {
     }
 
     @Test
-    fun `plain result does not settle and next play finds synced`() =
+    fun `plain result does not settle and next play finds synced`() {
         runBlocking {
             val root = Files.createTempDirectory("pc2125-lyr")
                 .toFile()
@@ -108,6 +108,7 @@ class Pc2125LyricsTest {
             assertTrue(fetches >= 2)
             root.deleteRecursively()
         }
+    }
 
     @Test
     fun `better lyrics ttml word timing stamps identity`() {

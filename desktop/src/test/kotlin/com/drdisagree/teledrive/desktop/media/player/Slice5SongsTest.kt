@@ -380,27 +380,29 @@ class Slice5SongsTest {
     }
 
     @Test
-    fun `settled verdict means cache only on revisit`() {
+    fun `plain verdict still owes one synced search per session`() {
         val settled = LyricsSettledVerdict(
             kind = LyricsSettledVerdict.Kind.PLAIN,
             identity = "song|artist|180",
             upgradeUsed = true
         )
+        // 2.1.25 synced-first: plain is a fallback, never
+        // final — one synced search per face session.
         assertEquals(
-            LyricsSearchDecision.CACHE_ONLY,
+            LyricsSearchDecision.SEARCH,
             LyricsSearchPolicy.decide(
                 existing = null, searchedIdentities = emptySet(),
                 identity = "song|artist|180", forceRetry = false,
                 settled = settled
             )
         )
-        // Even a refined identity: the upgrade was already spent,
-        // manual retry is the only door left.
+        // Already searched this session: cache only, no loop.
         assertEquals(
             LyricsSearchDecision.CACHE_ONLY,
             LyricsSearchPolicy.decide(
-                existing = null, searchedIdentities = emptySet(),
-                identity = "song|other|180", forceRetry = false,
+                existing = null,
+                searchedIdentities = setOf("song|artist|180"),
+                identity = "song|artist|180", forceRetry = false,
                 settled = settled
             )
         )
