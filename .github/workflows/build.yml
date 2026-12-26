@@ -144,6 +144,8 @@ jobs:
             desktop/build/pc2123-screenshots/*.png
             desktop/build/pc2124-screenshots/*.png
             desktop/build/pc2125-screenshots/*.png
+            build/pc2125-screenshots/*.png
+            build/pc2124-screenshots/*.png
             ui/build/widget-2124-screenshots/*.png
             ui/build/widget-q4-proof/*.png
             ui/build/upload-screenshots/*.png
