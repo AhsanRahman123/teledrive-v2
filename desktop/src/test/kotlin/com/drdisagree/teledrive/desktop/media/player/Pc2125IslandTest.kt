@@ -554,12 +554,12 @@ class Pc2125IslandTest {
             onNodeWithContentDescription("Seek").assertIsDisplayed()
             onNodeWithContentDescription("Volume")
                 .assertIsDisplayed()
-            // Live frame drawn, not the placeholder icon.
-            assertTrue(
-                onAllNodesWithContentDescription(
-                    "Background video"
-                ).fetchSemanticsNodes().isNotEmpty()
-            )
+            // Live frame drawn, not the placeholder icon:
+            // the card surface node only exists with a frame
+            // (its merged label replaces "Background video").
+            onNodeWithContentDescription(
+                "Live video, return to player"
+            ).assertIsDisplayed()
             capture("island-video-02-card-dark")
             onNodeWithContentDescription(
                 "Play or pause background video"
