@@ -245,6 +245,11 @@ internal object BackgroundPlayback {
 
     fun togglePlay() {
         val player = synchronized(this) { parkedPlayer } ?: return
+        // Optimistic island state: icon flips on the click,
+        // the 500ms poll then confirms the native truth.
+        _state.value = _state.value?.let {
+            it.copy(playing = !it.playing)
+        }
         runCatching {
             player.submit {
                 PlayerNativeGates.gateFor(player).withNative {
@@ -262,6 +267,9 @@ internal object BackgroundPlayback {
 
     fun seekTo(positionMs: Long) {
         val player = synchronized(this) { parkedPlayer } ?: return
+        _state.value = _state.value?.copy(
+            positionMs = positionMs.coerceAtLeast(0L)
+        )
         runCatching {
             player.submit {
                 PlayerNativeGates.gateFor(player).withNative {

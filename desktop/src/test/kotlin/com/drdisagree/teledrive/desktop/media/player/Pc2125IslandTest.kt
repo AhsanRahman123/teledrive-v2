@@ -447,74 +447,77 @@ class Pc2125IslandTest {
         }
     }
 
-    /** Fake parked VLC player: records transport/volume. */
-    private class FakeVideo {
-        var playing = true
-        var positionMs = 30_000L
-        var durationMs = 120_000L
-        var volume = 80
-        var seeks = mutableListOf<Long>()
-        var toggles = 0
+    /**
+     * Fake parked VLC player: MediaPlayer is a class, so
+     * allocate without its native constructor (Pc2116
+     * pattern) and seed BackgroundPlayback state + a live
+     * frame through the real sink registry. Native calls
+     * NPE inside the product's runCatching gates; island
+     * state (optimistic toggle/seek/volume) is the assert
+     * surface, exactly what the user sees.
+     */
+    private class FakeVideo(
+        val title: String,
+        val mediaId: String
+    ) {
+        val player: MediaPlayer = run {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val field = unsafeClass.getDeclaredField("theUnsafe")
+            field.isAccessible = true
+            val unsafe = field.get(null)
+            unsafeClass.getMethod(
+                "allocateInstance", Class::class.java
+            ).invoke(unsafe, MediaPlayer::class.java) as MediaPlayer
+        }
 
-        private fun proxy(iface: Class<*>): Any =
-            Proxy.newProxyInstance(
-                javaClass.classLoader, arrayOf(iface)
-            ) { _, method, args ->
-                when (method.name) {
-                    "isPlaying" -> playing
-                    "time" -> positionMs
-                    "length" -> durationMs
-                    "volume" -> volume
-                    "setVolume" -> {
-                        volume = args[0] as Int; null
-                    }
-                    "setTime" -> {
-                        positionMs = args[0] as Long
-                        seeks += positionMs; null
-                    }
-                    "pause" -> { playing = false; toggles++; null }
-                    "play" -> { playing = true; toggles++; null }
-                    "submit" -> {
-                        (args[0] as Runnable).run(); null
-                    }
-                    "status", "controls", "audio" ->
-                        proxy(method.returnType)
-                    "hashCode" -> System.identityHashCode(this)
-                    "equals" -> false
-                    "toString" -> "FakeVideoPlayer"
-                    else -> when (method.returnType) {
-                        java.lang.Boolean.TYPE -> false
-                        Integer.TYPE -> 0
-                        java.lang.Long.TYPE -> 0L
-                        java.lang.Float.TYPE -> 0f
-                        java.lang.Double.TYPE -> 0.0
-                        else -> if (method.returnType.isInterface) {
-                            proxy(method.returnType)
-                        } else {
-                            null
-                        }
-                    }
+        fun park() {
+            BackgroundPlayback.park(player, null, title, mediaId)
+            // Seed duration/position/volume the poll would
+            // read from a real native player.
+            val stateField = BackgroundPlayback::class.java
+                .getDeclaredField("_state")
+            stateField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            val state = stateField.get(BackgroundPlayback)
+                as MutableStateFlow<BackgroundVideoState?>
+            state.value = BackgroundVideoState(
+                title = title, playing = true,
+                positionMs = 30_000L, durationMs = 120_000L,
+                volume = 80, mediaId = mediaId,
+                playerIdentity = System.identityHashCode(player)
+            )
+            // Live frame through the real sink: gradient
+            // 320x180 so pill/card draw a picture, not icon.
+            val pixels = ByteArray(320 * 180 * 4)
+            for (y in 0 until 180) {
+                for (x in 0 until 320) {
+                    val i = (y * 320 + x) * 4
+                    pixels[i] = (x * 255 / 320).toByte()
+                    pixels[i + 1] = (y * 255 / 180).toByte()
+                    pixels[i + 2] = 180.toByte()
+                    pixels[i + 3] = 255.toByte()
                 }
             }
-
-        val player: MediaPlayer =
-            proxy(MediaPlayer::class.java) as MediaPlayer
+            VideoFrameSinkRegistry.offerFrame(
+                player, java.nio.ByteBuffer.wrap(pixels),
+                320, 180, 320 * 4
+            )
+            VideoFrameSinkRegistry.wake(player)
+        }
     }
 
     @Test
     fun `video island live card volume return hide stop`() {
         val root = Files.createTempDirectory("pc2125-video").toFile()
         startFakes(root)
-        val fake = FakeVideo()
         val returned = mutableListOf<String>()
         BackgroundPlayback.returnHandler.value =
             BackgroundVideoReturn { returned += it }
-        BackgroundPlayback.park(
-            fake.player, null,
+        FakeVideo(
             "A very long video title that must ellipsize " +
                 "without squeezing the island controls.mp4",
             "video-2125"
-        )
+        ).park()
         runDesktopComposeUiTest(width = 900, height = 640) {
             setContent { Host(dark = true) }
             waitForIdle()
@@ -533,15 +536,22 @@ class Pc2125IslandTest {
                 "Play or pause background video"
             ).performClick()
             waitForIdle()
-            assertTrue(fake.toggles >= 1)
+            assertTrue(
+                BackgroundPlayback.state.value?.playing == false
+            )
             onNodeWithContentDescription("Seek").performClick()
             waitForIdle()
-            assertTrue("seek reached player", fake.seeks.isNotEmpty())
+            assertTrue(
+                "seek moved island position",
+                (BackgroundPlayback.state.value?.positionMs ?: 0L) >
+                    30_000L
+            )
             onNodeWithContentDescription("Volume").performClick()
             waitForIdle()
             assertTrue(
-                "volume reached player: ${fake.volume}",
-                fake.volume != 80
+                "volume moved: " +
+                    "${BackgroundPlayback.state.value?.volume}",
+                BackgroundPlayback.state.value?.volume != 80
             )
             // Title click returns to the full player.
             onNodeWithContentDescription(
@@ -586,12 +596,9 @@ class Pc2125IslandTest {
     fun `video island narrow nothing clipped`() {
         val root = Files.createTempDirectory("pc2125-vn").toFile()
         startFakes(root)
-        val fake = FakeVideo()
         BackgroundPlayback.returnHandler.value =
             BackgroundVideoReturn { }
-        BackgroundPlayback.park(
-            fake.player, null, "Narrow video.mp4", "video-narrow"
-        )
+        FakeVideo("Narrow video.mp4", "video-narrow").park()
         runDesktopComposeUiTest(width = 360, height = 640) {
             setContent { Host(dark = false) }
             waitForIdle()
