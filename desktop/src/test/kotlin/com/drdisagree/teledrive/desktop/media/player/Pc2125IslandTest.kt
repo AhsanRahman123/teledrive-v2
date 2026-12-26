@@ -548,12 +548,13 @@ class Pc2125IslandTest {
             onNodeWithContentDescription("Seek").assertIsDisplayed()
             onNodeWithContentDescription("Volume")
                 .assertIsDisplayed()
-            // Live frame drawn, not the placeholder icon.
-            assertTrue(
+            // Live frame drawn, not the placeholder icon
+            // (conversion runs on Dispatchers.Default).
+            waitUntil(timeoutMillis = 5_000) {
                 onAllNodesWithContentDescription(
                     "Background video"
                 ).fetchSemanticsNodes().isNotEmpty()
-            )
+            }
             capture("island-video-02-card-dark")
             onNodeWithContentDescription(
                 "Play or pause background video"
