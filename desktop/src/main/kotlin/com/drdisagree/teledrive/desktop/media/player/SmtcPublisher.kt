@@ -124,6 +124,9 @@ private class WindowsSmtc {
         fun DispatchMessageW(msg: Msg): Long
         fun GetModuleHandleW(name: Pointer?): Pointer?
     }
+    private interface WndProcCb : Callback {
+        fun invoke(hwnd: Pointer?, msg: Int, wp: Long, lp: Long): Long
+    }
     private interface Shell32 : Library {
         fun SetCurrentProcessExplicitAppUserModelID(id: Pointer): Int
     }
@@ -214,10 +217,10 @@ private class WindowsSmtc {
     }
     @Structure.FieldOrder("qi", "addRef", "release", "invoke")
     class HandlerVTable : Structure() {
-        @JvmField var qi: QiCb? = null
-        @JvmField var addRef: RefCb? = null
-        @JvmField var release: RefCb? = null
-        @JvmField var invoke: InvokeCb? = null
+        @JvmField var qi: Callback? = null
+        @JvmField var addRef: Callback? = null
+        @JvmField var release: Callback? = null
+        @JvmField var invoke: Callback? = null
     }
     @Structure.FieldOrder("vtbl")
     class Handler : Structure() {
@@ -268,7 +271,7 @@ private class WindowsSmtc {
         vtbl.write()
         handler.vtbl = vtbl.pointer
         handler.write()
-        keepAlive += listOf(handler, vtbl, qi, addRef, rel, inv, accepted)
+        keepAlive.addAll(listOf(handler, vtbl, qi, addRef, rel, inv, accepted))
         return handler
     }
 
@@ -318,12 +321,12 @@ private class WindowsSmtc {
         check(hrInit == 0 || hrInit == 1) { "RoInitialize hr=$hrInit" }
         // Hidden top-level anchor window.
         val className = Memory(64).apply { setWideString(0, "PrantoDriveSmtc") }
-        val defProc = Native.getFunctionPointer(
-            User32::class.java.getMethod(
-                "DefWindowProcW", Pointer::class.java, Int::class.javaPrimitiveType,
-                Long::class.javaPrimitiveType, Long::class.javaPrimitiveType
-            )
-        )
+        val wndProcCb = object : WndProcCb {
+            override fun invoke(hwnd: Pointer?, msg: Int, wp: Long, lp: Long): Long =
+                user32.DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        keepAlive.add(wndProcCb)
+        val defProc = com.sun.jna.CallbackReference.getFunctionPointer(wndProcCb)
         val wc = WndClassEx().apply {
             wndProc = defProc
             instance = user32.GetModuleHandleW(null)
@@ -334,7 +337,7 @@ private class WindowsSmtc {
             0, className, null, 0x80000000.toInt(), // WS_POPUP, never shown
             0, 0, 1, 1, null, null, wc.instance, null
         ) ?: error("CreateWindowExW failed")
-        keepAlive += listOf(className, wc)
+        keepAlive.addAll(listOf(className, wc))
         val cls = hstring("Windows.Media.SystemMediaTransportControls")
             ?: error("class HSTRING")
         val interopOut = PointerByReference()
