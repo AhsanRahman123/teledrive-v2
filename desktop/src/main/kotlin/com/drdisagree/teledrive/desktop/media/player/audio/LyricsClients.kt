@@ -961,8 +961,12 @@ class LyricsService(
             if (sourceId in disabled) continue
             val client = clients[sourceId]
             if (client == null || !client.available) continue
-            if (!forceRetry && !isUpgradeSearch &&
-                cached[sourceId] != null
+            // Cached synced answers without network; cached
+            // PLAIN from this source still owes a synced
+            // re-fetch (2.1.25 — skipping it locked plain in).
+            val cachedDoc = cached[sourceId]
+            if (!forceRetry && cachedDoc != null &&
+                (cachedDoc.isSynced || cachedDoc.instrumental)
             ) {
                 continue
             }
