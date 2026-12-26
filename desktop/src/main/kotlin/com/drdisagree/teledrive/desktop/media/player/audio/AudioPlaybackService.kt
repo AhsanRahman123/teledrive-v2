@@ -3,6 +3,10 @@ package com.drdisagree.teledrive.desktop.media.player.audio
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.core.media.StreamProgress
 import com.drdisagree.teledrive.desktop.media.player.MediaKeyHub
+import com.drdisagree.teledrive.desktop.media.player.SmtcHandlers
+import com.drdisagree.teledrive.desktop.media.player.SmtcPublisher
+import com.drdisagree.teledrive.desktop.media.player.smtcSnapshot
+import com.drdisagree.teledrive.desktop.files.DesktopStoragePaths
 import com.drdisagree.teledrive.desktop.media.player.PlaybackPositions
 import com.drdisagree.teledrive.desktop.media.player.SleepTimer
 import com.drdisagree.teledrive.desktop.media.player.LyricClickAction
@@ -859,6 +863,7 @@ internal class AudioPlaybackService internal constructor(
                     _engineState.value = state
                     confirmEngineIdentity(state)
                     noteSwitchPlaying(state)
+                    publishSmtc(state)
                     onEngineStateForResume(state)
                 }
             }
@@ -872,6 +877,60 @@ internal class AudioPlaybackService internal constructor(
             }
         }
         return created
+    }
+
+    private var smtcCoverFileId: String? = null
+    private var smtcCoverBytes: ByteArray? = null
+    private var lastSmtcPublishMs = 0L
+
+    /** SMTC proof slice (2.1.26): publish to Windows media
+     *  controls so stock RustyIsland can drive playback. */
+    private fun publishSmtc(state: MpvPlaybackState) {
+        val session = _session.value
+        val item = session.currentItem ?: return
+        val now = System.currentTimeMillis()
+        val trackChanged = smtcCoverFileId != item.fileId
+        if (!trackChanged && now - lastSmtcPublishMs < 900L) return
+        lastSmtcPublishMs = now
+        if (trackChanged) {
+            smtcCoverFileId = item.fileId
+            smtcCoverBytes = runCatching {
+                CoverArtStore(DesktopStoragePaths().filesDir).load(item.fileId)
+            }.getOrNull()
+        }
+        val confirmed = session.engineConfirmed &&
+            session.engineFileId == item.fileId
+        SmtcPublisher.publish(
+            smtcSnapshot(
+                title = if (confirmed && state.mediaTitle.isNotBlank()) {
+                    state.mediaTitle
+                } else {
+                    item.title
+                },
+                artist = if (confirmed) state.mediaArtist else "",
+                album = if (confirmed) state.mediaAlbum else "",
+                playing = state.playing,
+                paused = state.paused || _intendedPaused.value == true,
+                positionMs = if (confirmed) state.positionMs else 0L,
+                durationMs = if (confirmed && state.durationMs > 0) {
+                    state.durationMs
+                } else {
+                    item.durationMs
+                },
+                coverPath = if (smtcCoverBytes != null) item.fileId else null,
+                hasNext = session.currentIndex < session.queue.lastIndex,
+                hasPrevious = session.currentIndex > 0,
+                coverBytes = smtcCoverBytes
+            ),
+            SmtcHandlers(
+                onPlay = { setPaused(false) },
+                onPause = { setPaused(true) },
+                onNext = { next() },
+                onPrevious = { previous() },
+                onStop = { stop() },
+                onSeek = { seekTo(it) }
+            )
+        )
     }
 
     /**
@@ -1387,6 +1446,7 @@ internal class AudioPlaybackService internal constructor(
             pendingResume = null
             unregisterMediaKeys?.invoke()
             unregisterMediaKeys = null
+            SmtcPublisher.clear()
             ensureEngine()?.stopPlayback()
             currentMrl = null
             currentMrlFileId = null
