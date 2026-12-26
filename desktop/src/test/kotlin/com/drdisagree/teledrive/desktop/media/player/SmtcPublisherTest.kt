@@ -1,9 +1,9 @@
 package com.drdisagree.teledrive.desktop.media.player
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 class SmtcPublisherTest {
     @Test fun `snapshot maps transport timeline and cover`() {
@@ -14,8 +14,8 @@ class SmtcPublisherTest {
             hasNext = true, hasPrevious = false
         )
         assertEquals(SmtcPlaybackStatus.PLAYING, s.status)
-        assertEquals(61_000, s.positionMs)
-        assertEquals(180_000, s.durationMs)
+        assertEquals(61_000L, s.positionMs)
+        assertEquals(180_000L, s.durationMs)
         assertTrue(s.canSeek)
         assertTrue(s.canNext)
         assertFalse(s.canPrevious)
@@ -47,7 +47,7 @@ class SmtcPublisherTest {
             hasNext = false, hasPrevious = false
         )
         assertEquals(SmtcPlaybackStatus.PAUSED, s.status)
-        assertEquals(0, s.positionMs)
+        assertEquals(0L, s.positionMs)
         assertFalse(s.canSeek)
     }
 }
