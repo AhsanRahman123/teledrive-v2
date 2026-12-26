@@ -9,7 +9,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,8 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.presentation.transfers.IslandTransferCard
@@ -92,6 +93,11 @@ fun IslandHost(
             islandTransferIndicator(summary).isNotEmpty())
     val showTabs = mediaActive && transferActive &&
         summary != null
+    // 2.1.25: no media = no island strip at all. The summary
+    // observer above stays composed (its session baseline
+    // must track from app start), but the empty padded box
+    // no longer pushes the app header down when idle.
+    if (!mediaActive && !showTabs) return
     Box(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.TopCenter
@@ -163,8 +169,11 @@ private fun IslandTabChip(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    // 2.1.25: a real tab — selected state and click action
+    // on the same semantics node as the label, 40dp target.
     Box(
         modifier = modifier
+            .heightIn(min = 40.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(
                 if (selected) {
@@ -173,9 +182,12 @@ private fun IslandTabChip(
                     MaterialTheme.colorScheme.surfaceContainerHigh
                 }
             )
-            .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .semantics { contentDescription = label },
+            .selectable(
+                selected = selected,
+                role = Role.Tab,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -186,7 +198,8 @@ private fun IslandTabChip(
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

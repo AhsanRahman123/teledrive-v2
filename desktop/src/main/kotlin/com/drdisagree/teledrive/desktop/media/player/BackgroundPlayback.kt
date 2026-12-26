@@ -3,9 +3,12 @@ package com.drdisagree.teledrive.desktop.media.player
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -46,6 +50,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +73,8 @@ internal data class BackgroundVideoState(
     val playing: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    /** Island volume (2.1.25), same 0..150 cap as players. */
+    val volume: Int = 100,
     /** File id of the parked video; the return door's key. */
     val mediaId: String = "",
     /** Native player identity: same media re-parked on a new
@@ -176,6 +183,7 @@ internal object BackgroundPlayback {
         parkedMediaId = mediaId
         _state.value = BackgroundVideoState(
             title = title, playing = true, mediaId = mediaId,
+            volume = PlayerControlPreferencesStore.load().volume,
             playerIdentity = System.identityHashCode(player)
         )
         unregisterMediaKeys = MediaKeyHub.register(
@@ -200,7 +208,16 @@ internal object BackgroundPlayback {
                                 System.identityHashCode(current),
                             playing = current.status().isPlaying,
                             positionMs = current.status().time().coerceAtLeast(0L),
-                            durationMs = current.status().length().coerceAtLeast(0L)
+                            durationMs = current.status().length().coerceAtLeast(0L),
+                            volume = runCatching {
+                                current.audio().volume()
+                            }.getOrDefault(-1).let { read ->
+                                if (read >= 0) {
+                                    read.coerceIn(0, MAX_PLAYER_VOLUME)
+                                } else {
+                                    _state.value?.volume ?: 100
+                                }
+                            }
                         )
                     }.getOrNull()
                 }
@@ -249,6 +266,28 @@ internal object BackgroundPlayback {
             player.submit {
                 PlayerNativeGates.gateFor(player).withNative {
                     runCatching { player.controls().setTime(positionMs) }
+                }
+            }
+        }
+    }
+
+    /**
+     * Island volume (2.1.25): same gated submit path as
+     * seek, same 0..150 cap, persisted through the player
+     * volume store so returning to the full player keeps
+     * the island's level instead of snapping back.
+     */
+    fun setVolume(volume: Int) {
+        val clamped = volume.coerceIn(0, MAX_PLAYER_VOLUME)
+        _state.value = _state.value?.copy(volume = clamped)
+        PlayerControlPreferencesStore.saveVolume(clamped)
+        val player = synchronized(this) { parkedPlayer } ?: return
+        runCatching {
+            player.submit {
+                PlayerNativeGates.gateFor(player).withNative {
+                    runCatching {
+                        player.audio().setVolume(clamped)
+                    }
                 }
             }
         }
@@ -346,11 +385,10 @@ fun MiniVideoPlayer(
     // Dynamic island (2.1.24): collapsed pill, tap expands
     // the card with the playing video surface.
     var islandExpanded by remember { mutableStateOf(false) }
-    LaunchedEffect(islandExpanded) {
-        if (islandExpanded) {
-            delay(ISLAND_AUTO_COLLAPSE_MS)
-            islandExpanded = false
-        }
+    // 2.1.25: control touches restart auto-collapse; a seek
+    // drag in flight holds the card open (audio parity).
+    var islandTouched by remember {
+        androidx.compose.runtime.mutableIntStateOf(0)
     }
     val face = miniBarFace(
         settingsShown = settingsShown,
@@ -370,6 +408,12 @@ fun MiniVideoPlayer(
         parked.mediaId, parked.playerIdentity
     )
     val seekDrag = remember(miniKey) { SeekDragController() }
+    LaunchedEffect(islandExpanded, seekDrag.dragging, islandTouched) {
+        if (islandExpanded && !seekDrag.dragging) {
+            delay(ISLAND_AUTO_COLLAPSE_MS)
+            islandExpanded = false
+        }
+    }
     // Mini and full draw the same frame state (2.1.16): one
     // surface for the player's whole life, the wakeup sink
     // repoints full -> mini on park and mini -> full on
@@ -428,6 +472,10 @@ fun MiniVideoPlayer(
             Row(
                 modifier = Modifier.clip(RoundedCornerShape(999.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .heightIn(min = 44.dp)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "Now playing video"
+                    }
                     .clickable(
                         enabled = returnAction != null ||
                             miniReturnPillRestoresBar(
@@ -443,8 +491,7 @@ fun MiniVideoPlayer(
                             returnAction?.invoke(parked.mediaId)
                         }
                     }
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                    .semantics { contentDescription = "Now playing video" },
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -455,6 +502,7 @@ fun MiniVideoPlayer(
                 Text(
                     text = "Now Playing",
                     style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1
                 )
             }
@@ -465,15 +513,19 @@ fun MiniVideoPlayer(
         Row(
             modifier = modifier
                 .fillMaxWidth()
+                .heightIn(min = 44.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(
                     MaterialTheme.colorScheme.surfaceContainerHigh
                 )
-                .clickable { islandExpanded = true }
-                .padding(horizontal = 8.dp, vertical = 5.dp)
-                .semantics {
+                .semantics(mergeDescendants = true) {
                     contentDescription = "Expand island"
-                },
+                }
+                .clickable(role = Role.Button) {
+                    islandTouched++
+                    islandExpanded = true
+                }
+                .padding(horizontal = 8.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val pillThumb = miniFrame
@@ -511,6 +563,7 @@ fun MiniVideoPlayer(
             Text(
                 text = parked.title,
                 style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -528,7 +581,10 @@ fun MiniVideoPlayer(
                 Spacer(Modifier.width(4.dp))
             }
             IconButton(
-                onClick = { BackgroundPlayback.togglePlay() }
+                onClick = {
+                    islandTouched++
+                    BackgroundPlayback.togglePlay()
+                }
             ) {
                 Icon(
                     imageVector = if (parked.playing) {
@@ -537,22 +593,32 @@ fun MiniVideoPlayer(
                         Icons.Filled.PlayArrow
                     },
                     contentDescription =
-                        "Play or pause background video"
+                        "Play or pause background video",
+                    tint = MaterialTheme.colorScheme.onSurface
                 )
             }
         }
         return
     }
-    Column(
-        modifier = modifier
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+      // 2.1.25 compact card: below 560dp the fixed row
+      // (96dp thumb + time + five 48dp buttons) squeezed the
+      // title and clipped controls; buttons move to their
+      // own centred row and the thumb shrinks.
+      val islandCompact = maxWidth < 560.dp
+      val canReturn = returnAction != null &&
+          parked.mediaId.isNotBlank()
+      Column(
+        modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(horizontal = 12.dp, vertical = 8.dp)
-    ) {
+      ) {
         // Expanded card: the playing video surface itself
         // (same parked player, frames from its one sink —
-        // never a second player, never a restart).
+        // never a second player, never a restart). Width
+        // capped so the card never swallows the app.
         val cardFrame = miniFrame
         if (cardFrame != null) {
             Image(
@@ -560,6 +626,8 @@ fun MiniVideoPlayer(
                 contentDescription = "Background video",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .widthIn(max = 440.dp)
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
                     .clip(RoundedCornerShape(16.dp))
@@ -567,12 +635,16 @@ fun MiniVideoPlayer(
                         androidx.compose.ui.graphics.Color.Black
                     )
                     .then(
-                        if (returnAction != null &&
-                            parked.mediaId.isNotBlank()
-                        ) {
-                            Modifier.clickable {
-                                returnAction(parked.mediaId)
-                            }
+                        if (canReturn) {
+                            Modifier
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription =
+                                        "Return to full video player"
+                                }
+                                .clickable(role = Role.Button) {
+                                    islandTouched++
+                                    returnAction(parked.mediaId)
+                                }
                         } else {
                             Modifier
                         }
@@ -582,25 +654,32 @@ fun MiniVideoPlayer(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             val thumb = miniFrame
+            val thumbWidth = if (islandCompact) 72.dp else 96.dp
+            val thumbHeight = if (islandCompact) 40.dp else 54.dp
             if (thumb != null) {
                 Image(
                     bitmap = thumb,
                     contentDescription = "Background video",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .size(width = 96.dp, height = 54.dp)
+                        .size(width = thumbWidth, height = thumbHeight)
                         .clip(RoundedCornerShape(6.dp))
                         .background(
-                            androidx.compose.ui.graphics
-                                .Color.Black
+                            androidx.compose.ui.graphics.Color.Black
                         )
                         .then(
-                            if (returnAction != null &&
-                                parked.mediaId.isNotBlank()
-                            ) {
-                                Modifier.clickable {
-                                    returnAction(parked.mediaId)
-                                }
+                            if (canReturn) {
+                                Modifier
+                                    .semantics(
+                                        mergeDescendants = true
+                                    ) {
+                                        contentDescription =
+                                            "Return to full video player"
+                                    }
+                                    .clickable(role = Role.Button) {
+                                        islandTouched++
+                                        returnAction(parked.mediaId)
+                                    }
                             } else {
                                 Modifier
                             }
@@ -609,133 +688,237 @@ fun MiniVideoPlayer(
             } else {
                 Box(
                     modifier = Modifier
-                        .size(width = 96.dp, height = 54.dp)
+                        .size(width = thumbWidth, height = thumbHeight)
                         .clip(RoundedCornerShape(6.dp))
                         .background(
-                            androidx.compose.ui.graphics
-                                .Color.Black
+                            androidx.compose.ui.graphics.Color.Black
+                        )
+                        .then(
+                            if (canReturn) {
+                                Modifier
+                                    .semantics(
+                                        mergeDescendants = true
+                                    ) {
+                                        contentDescription =
+                                            "Return to full video player"
+                                    }
+                                    .clickable(role = Role.Button) {
+                                        islandTouched++
+                                        returnAction(parked.mediaId)
+                                    }
+                            } else {
+                                Modifier
+                            }
                         ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Filled.Movie,
-                        contentDescription = "Background video",
+                        contentDescription = null,
                         tint = MaterialTheme.colorScheme
                             .onSurfaceVariant
                     )
                 }
             }
             Spacer(Modifier.width(10.dp))
-            Text(
-                text = parked.title,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).then(
-                    if (returnAction != null &&
-                        parked.mediaId.isNotBlank()
-                    ) {
-                        Modifier.clickable {
-                            returnAction(parked.mediaId)
-                        }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = parked.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (canReturn) {
+                        Modifier
+                            .semantics(mergeDescendants = true) {
+                                contentDescription =
+                                    "Return to full video player"
+                            }
+                            .clickable(role = Role.Button) {
+                                islandTouched++
+                                returnAction(parked.mediaId)
+                            }
                     } else {
                         Modifier
                     }
                 )
-            )
-            Text(
-                // Dragging: the readout follows the finger, like
-                // the full player; unknown total reads honestly.
-                text = "${Formatters.duration(
-                    seekDrag.targetMs ?: parked.positionMs
-                )} / " +
-                    if (parked.durationMs > 0L) {
-                        Formatters.duration(parked.durationMs)
-                    } else {
-                        "--:--"
+                Text(
+                    // Dragging: the readout follows the finger,
+                    // like the full player; unknown total reads
+                    // honestly.
+                    text = "${Formatters.duration(
+                        seekDrag.targetMs ?: parked.positionMs
+                    )} / " +
+                        if (parked.durationMs > 0L) {
+                            Formatters.duration(parked.durationMs)
+                        } else {
+                            "--:--"
+                        },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            if (!islandCompact) {
+                IslandVideoButtons(
+                    playing = parked.playing,
+                    canReturn = canReturn,
+                    onToggle = {
+                        islandTouched++
+                        BackgroundPlayback.togglePlay()
                     },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            IconButton(onClick = { BackgroundPlayback.togglePlay() }) {
-                Icon(
-                    imageVector = if (parked.playing) {
-                        Icons.Filled.Pause
-                    } else {
-                        Icons.Filled.PlayArrow
+                    onReturn = {
+                        islandTouched++
+                        returnAction?.invoke(parked.mediaId)
                     },
-                    contentDescription = "Play or pause background video"
-                )
-            }
-            if (returnAction != null &&
-                parked.mediaId.isNotBlank()
-            ) {
-                IconButton(onClick = {
-                    returnAction(parked.mediaId)
-                }) {
-                    Icon(
-                        Icons.Filled.OpenInFull,
-                        contentDescription =
-                            "Return to full video player"
-                    )
-                }
-            }
-            IconButton(onClick = { islandExpanded = false }) {
-                Icon(
-                    Icons.Filled.ExpandLess,
-                    contentDescription = "Collapse island"
-                )
-            }
-            IconButton(onClick = {
-                sessionHidden = true
-                islandExpanded = false
-            }) {
-                Icon(
-                    Icons.Filled.VisibilityOff,
-                    contentDescription = "Hide mini player"
-                )
-            }
-            IconButton(onClick = { BackgroundPlayback.stopParked() }) {
-                Icon(
-                    Icons.Filled.Close,
-                    contentDescription = "Stop background video"
+                    onCollapse = { islandExpanded = false },
+                    onHide = {
+                        sessionHidden = true
+                        islandExpanded = false
+                    },
+                    onStop = { BackgroundPlayback.stopParked() }
                 )
             }
         }
-        // Always rendered (disabled while duration is unknown) so
-        // the bar height never jumps when the total arrives.
-        Slider(
-            value = (seekDrag.targetMs ?: parked.positionMs)
-                .coerceIn(0L, parked.durationMs.coerceAtLeast(0L))
-                .toFloat(),
-            onValueChange = { value ->
-                // Drag: thumb only, no scrub seeks (2.1.11).
-                if (parked.durationMs > 0L) {
-                    seekDrag.onDrag(value.toLong())
-                }
-            },
-            onValueChangeFinished = {
-                seekDrag.onRelease()?.let {
-                    BackgroundPlayback.seekTo(it)
-                }
-            },
-            valueRange = 0f..parked.durationMs.coerceAtLeast(1L).toFloat(),
-            enabled = parked.durationMs > 0L,
-            modifier = Modifier
-                .semantics { contentDescription = "Seek" }
-                .onPreviewKeyEvent { event ->
-                    if (event.type ==
-                        androidx.compose.ui.input.key.KeyEventType.KeyDown &&
-                        event.key ==
-                        androidx.compose.ui.input.key.Key.Escape &&
-                        seekDrag.dragging
-                    ) {
-                        seekDrag.onCancel()
-                        true
-                    } else {
-                        false
+        if (islandCompact) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IslandVideoButtons(
+                    playing = parked.playing,
+                    canReturn = canReturn,
+                    onToggle = {
+                        islandTouched++
+                        BackgroundPlayback.togglePlay()
+                    },
+                    onReturn = {
+                        islandTouched++
+                        returnAction?.invoke(parked.mediaId)
+                    },
+                    onCollapse = { islandExpanded = false },
+                    onHide = {
+                        sessionHidden = true
+                        islandExpanded = false
+                    },
+                    onStop = { BackgroundPlayback.stopParked() }
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Always rendered (disabled while duration is
+            // unknown) so the bar height never jumps when
+            // the total arrives.
+            Slider(
+                value = (seekDrag.targetMs ?: parked.positionMs)
+                    .coerceIn(0L, parked.durationMs.coerceAtLeast(0L))
+                    .toFloat(),
+                onValueChange = { value ->
+                    islandTouched++
+                    // Drag: thumb only, no scrub seeks (2.1.11).
+                    if (parked.durationMs > 0L) {
+                        seekDrag.onDrag(value.toLong())
                     }
-                }
+                },
+                onValueChangeFinished = {
+                    seekDrag.onRelease()?.let {
+                        BackgroundPlayback.seekTo(it)
+                    }
+                },
+                valueRange = 0f..parked.durationMs
+                    .coerceAtLeast(1L).toFloat(),
+                enabled = parked.durationMs > 0L,
+                modifier = Modifier.weight(1f)
+                    .semantics { contentDescription = "Seek" }
+                    .onPreviewKeyEvent { event ->
+                        if (event.type ==
+                            androidx.compose.ui.input.key
+                                .KeyEventType.KeyDown &&
+                            event.key ==
+                            androidx.compose.ui.input.key.Key.Escape &&
+                            seekDrag.dragging
+                        ) {
+                            seekDrag.onCancel()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+            )
+            // Volume (2.1.25): the video island had none.
+            Slider(
+                value = parked.volume
+                    .coerceIn(0, MAX_PLAYER_VOLUME).toFloat(),
+                onValueChange = { value ->
+                    islandTouched++
+                    BackgroundPlayback.setVolume(
+                        value.toInt()
+                            .coerceIn(0, MAX_PLAYER_VOLUME)
+                    )
+                },
+                valueRange = 0f..MAX_PLAYER_VOLUME.toFloat(),
+                modifier = Modifier.width(90.dp)
+                    .semantics { contentDescription = "Volume" }
+            )
+        }
+      }
+    }
+}
+
+@Composable
+private fun IslandVideoButtons(
+    playing: Boolean,
+    canReturn: Boolean,
+    onToggle: () -> Unit,
+    onReturn: () -> Unit,
+    onCollapse: () -> Unit,
+    onHide: () -> Unit,
+    onStop: () -> Unit
+) {
+    val tint = MaterialTheme.colorScheme.onSurface
+    IconButton(onClick = onToggle) {
+        Icon(
+            imageVector = if (playing) {
+                Icons.Filled.Pause
+            } else {
+                Icons.Filled.PlayArrow
+            },
+            contentDescription = "Play or pause background video",
+            tint = tint
+        )
+    }
+    if (canReturn) {
+        IconButton(onClick = onReturn) {
+            Icon(
+                Icons.Filled.OpenInFull,
+                contentDescription = "Return to full video player",
+                tint = tint
+            )
+        }
+    }
+    IconButton(onClick = onCollapse) {
+        Icon(
+            Icons.Filled.ExpandLess,
+            contentDescription = "Collapse island",
+            tint = tint
+        )
+    }
+    IconButton(onClick = onHide) {
+        Icon(
+            Icons.Filled.VisibilityOff,
+            contentDescription = "Hide mini player",
+            tint = tint
+        )
+    }
+    IconButton(onClick = onStop) {
+        Icon(
+            Icons.Filled.Close,
+            contentDescription = "Stop background video",
+            tint = tint
         )
     }
 }

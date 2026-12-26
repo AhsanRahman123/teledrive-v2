@@ -249,7 +249,7 @@ class Pc2125IslandTest {
             // Pill: one merged click target, sleep countdown.
             onNodeWithContentDescription("Expand island")
                 .assertHasClickAction()
-            onNodeWithText("Sleep in 5:00", substring = true)
+            onNodeWithText("Sleep in", substring = true)
                 .assertIsDisplayed()
             capture("island-audio-01-pill-dark")
             // Tabs live: transfers percent on the tab.

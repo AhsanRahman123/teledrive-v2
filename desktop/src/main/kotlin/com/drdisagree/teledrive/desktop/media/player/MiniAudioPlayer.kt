@@ -3,12 +3,14 @@ package com.drdisagree.teledrive.desktop.media.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,6 +55,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -148,6 +151,12 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
     // expands the card, auto-collapse after idle. Session end
     // resets to the pill.
     var islandExpanded by remember { mutableStateOf(false) }
+    // 2.1.25: any island control touch restarts the
+    // auto-collapse clock — the card must not fold away
+    // mid-use 6 s after expanding while he is clicking.
+    var islandTouched by remember {
+        androidx.compose.runtime.mutableIntStateOf(0)
+    }
     LaunchedEffect(session.hasSession) {
         if (!session.hasSession) islandExpanded = false
     }
@@ -236,7 +245,11 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             Row(
                 modifier = Modifier.clip(RoundedCornerShape(999.dp))
                     .background(tokens.sheetContainer)
-                    .clickable {
+                    .heightIn(min = 44.dp)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "Now playing"
+                    }
+                    .clickable(role = Role.Button) {
                         if (miniReturnPillRestoresBar(
                                 settingsShown, sessionHidden
                             )
@@ -246,8 +259,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                             expanded = true
                         }
                     }
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                    .semantics { contentDescription = "Now playing" },
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ChromeIcon(
@@ -291,7 +303,9 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
         }
         // Auto-collapse the expanded card after idle; a seek
         // drag in flight holds it open.
-        LaunchedEffect(islandExpanded, seekDrag.dragging) {
+        LaunchedEffect(
+            islandExpanded, seekDrag.dragging, islandTouched
+        ) {
             if (islandExpanded && !seekDrag.dragging) {
                 kotlinx.coroutines.delay(ISLAND_AUTO_COLLAPSE_MS)
                 islandExpanded = false
@@ -301,13 +315,17 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             Row(
                 modifier = modifier
                     .fillMaxWidth()
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(tokens.sheetContainer)
-                    .clickable { islandExpanded = true }
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                    .semantics {
+                    .semantics(mergeDescendants = true) {
                         contentDescription = "Expand island"
-                    },
+                    }
+                    .clickable(role = Role.Button) {
+                        islandTouched++
+                        islandExpanded = true
+                    }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -387,7 +405,10 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     tooltip = stringResource(
                         Res.string.player_play_pause
                     ),
-                    onClick = { service.togglePlay() }
+                    onClick = {
+                        islandTouched++
+                        service.togglePlay()
+                    }
                 ) {
                     ChromeIcon(
                         if (pillPlaying) {
@@ -402,21 +423,33 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     )
                 }
             }
-        } else Column(
-            modifier = modifier
+        } else BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+          // 2.1.25 compact card: below 520dp (narrow window /
+          // interface scale) the fixed transport row squeezed
+          // the title to garble and clipped buttons off the
+          // right edge. Transport moves to its own centred
+          // row; title keeps readable width at every size.
+          val islandCompact = maxWidth < 520.dp
+          Column(
+            modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
                 .background(tokens.sheetContainer)
                 .padding(horizontal = 12.dp, vertical = 6.dp)
-        ) {
+          ) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
           ) {
             Box(
                 modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp))
-                    .clickable { expanded = true }
-                    .semantics { contentDescription = "Open player" },
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "Open player"
+                    }
+                    .clickable(role = Role.Button) {
+                        islandTouched++
+                        expanded = true
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 if (coverBytes != null) {
@@ -437,7 +470,13 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             Spacer(Modifier.width(10.dp))
             Column(
                 modifier = Modifier.weight(1f)
-                    .clickable { expanded = true }
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "Open player"
+                    }
+                    .clickable(role = Role.Button) {
+                        islandTouched++
+                        expanded = true
+                    }
             ) {
                 Text(
                     text = current.title,
@@ -516,9 +555,10 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     }
                 }
             }
+            if (!islandCompact) {
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_previous),
-                onClick = { service.previous() }) {
+                onClick = { islandTouched++; service.previous() }) {
                 ChromeIcon(Icons.Filled.SkipPrevious, contentDescription = stringResource(Res.string.player_previous), tint = tokens.icon, halo = tokens.halo)
             }
             PlayCircleButton(
@@ -536,17 +576,18 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 onAccent = tokens.onAccent,
                 accentEdge = tokens.accentEdge,
                 tooltip = stringResource(Res.string.player_play_pause),
-                onClick = { service.togglePlay() }
+                onClick = { islandTouched++; service.togglePlay() }
             )
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_next),
-                onClick = { service.next() }) {
+                onClick = { islandTouched++; service.next() }) {
                 ChromeIcon(Icons.Filled.SkipNext, contentDescription = stringResource(Res.string.player_next), tint = tokens.icon, halo = tokens.halo)
             }
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_open_player),
-                onClick = { expanded = true }) {
+                onClick = { islandTouched++; expanded = true }) {
                 ChromeIcon(Icons.Filled.OpenInFull, contentDescription = stringResource(Res.string.player_open_player), tint = tokens.icon, halo = tokens.halo)
+            }
             }
             SlimIconButton(
                 tooltip = "Collapse island",
@@ -567,6 +608,47 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 ChromeIcon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_stop_playback), tint = tokens.icon, halo = tokens.halo)
             }
           }
+          if (islandCompact) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement =
+                    androidx.compose.foundation.layout.Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SlimIconButton(
+                    tooltip = stringResource(Res.string.player_previous),
+                    onClick = { islandTouched++; service.previous() }) {
+                    ChromeIcon(Icons.Filled.SkipPrevious, contentDescription = stringResource(Res.string.player_previous), tint = tokens.icon, halo = tokens.halo)
+                }
+                PlayCircleButton(
+                    playing = audioGlyphPlaying(
+                        paused = engineState.paused,
+                        idle = engineState.idle,
+                        intendedPaused = intendedPaused,
+                        finished = session.finished
+                    ),
+                    loading = !session.finished &&
+                        (!(session.engineConfirmed &&
+                            session.engineFileId == current.fileId) ||
+                            engineState.pausedForCache),
+                    accent = tokens.accent,
+                    onAccent = tokens.onAccent,
+                    accentEdge = tokens.accentEdge,
+                    tooltip = stringResource(Res.string.player_play_pause),
+                    onClick = { islandTouched++; service.togglePlay() }
+                )
+                SlimIconButton(
+                    tooltip = stringResource(Res.string.player_next),
+                    onClick = { islandTouched++; service.next() }) {
+                    ChromeIcon(Icons.Filled.SkipNext, contentDescription = stringResource(Res.string.player_next), tint = tokens.icon, halo = tokens.halo)
+                }
+                SlimIconButton(
+                    tooltip = stringResource(Res.string.player_open_player),
+                    onClick = { islandTouched++; expanded = true }) {
+                    ChromeIcon(Icons.Filled.OpenInFull, contentDescription = stringResource(Res.string.player_open_player), tint = tokens.icon, halo = tokens.halo)
+                }
+            }
+          }
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -578,6 +660,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 onValueChange = { value ->
                     // Drag: thumb/readout only, no scrub seeks
                     // (the full player's 2.1.11 contract).
+                    islandTouched++
                     if (seekEnabled) seekDrag.onDrag(value.toLong())
                 },
                 onValueChangeFinished = {
@@ -623,6 +706,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 value = engineState.volume
                     .coerceIn(0, MAX_PLAYER_VOLUME).toFloat(),
                 onValueChange = { value ->
+                    islandTouched++
                     service.setVolume(
                         value.toInt()
                             .coerceIn(0, MAX_PLAYER_VOLUME)
@@ -647,6 +731,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 modifier = Modifier.width(90.dp).height(24.dp)
                     .semantics { contentDescription = "Volume" }
             )
+          }
           }
         }
       }
@@ -694,6 +779,24 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     // the face reserves it like the preview header.
                     topReserveDp = 56
                 )
+                // Header count parity (2.1.25): expanded from
+                // the island, the queue position stays visible
+                // like every preview header.
+                if (session.queue.size > 1) {
+                    Text(
+                        text = "${session.currentIndex + 1}/" +
+                            "${session.queue.size}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = tokens.content,
+                        modifier = Modifier.align(Alignment.TopStart)
+                            .padding(16.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(tokens.sheetContainer)
+                            .padding(
+                                horizontal = 10.dp, vertical = 4.dp
+                            )
+                    )
+                }
                 SlimIconButton(
                     tooltip = stringResource(Res.string.player_close_player),
                     onClick = { expanded = false },
