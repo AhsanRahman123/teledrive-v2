@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -471,6 +472,14 @@ class Pc2125IslandTest {
         }
 
         fun park() {
+            // Full viewer attached first in the real flow;
+            // without its registry entry frames have nowhere
+            // to land and the island draws the icon.
+            VideoFrameSinkRegistry.attach(
+                player,
+                { 1280 to 720 },
+                { VideoScaling.FIT to VideoScalePreset.BEST_FIT }
+            ) { }
             BackgroundPlayback.park(player, null, title, mediaId)
             // Seed duration/position/volume the poll would
             // read from a real native player.
@@ -539,6 +548,12 @@ class Pc2125IslandTest {
             onNodeWithContentDescription("Seek").assertIsDisplayed()
             onNodeWithContentDescription("Volume")
                 .assertIsDisplayed()
+            // Live frame drawn, not the placeholder icon.
+            assertTrue(
+                onAllNodesWithContentDescription(
+                    "Background video"
+                ).fetchSemanticsNodes().isNotEmpty()
+            )
             capture("island-video-02-card-dark")
             onNodeWithContentDescription(
                 "Play or pause background video"
