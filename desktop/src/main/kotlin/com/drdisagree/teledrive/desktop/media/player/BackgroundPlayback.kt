@@ -647,7 +647,7 @@ fun MiniVideoPlayer(
                             Modifier
                                 .semantics(mergeDescendants = true) {
                                     contentDescription =
-                                        "Return to full video player"
+                                        "Live video, return to player"
                                 }
                                 .clickable(role = Role.Button) {
                                     islandTouched++
@@ -682,7 +682,7 @@ fun MiniVideoPlayer(
                                         mergeDescendants = true
                                     ) {
                                         contentDescription =
-                                            "Return to full video player"
+                                            "Video thumbnail, return"
                                     }
                                     .clickable(role = Role.Button) {
                                         islandTouched++
@@ -708,7 +708,7 @@ fun MiniVideoPlayer(
                                         mergeDescendants = true
                                     ) {
                                         contentDescription =
-                                            "Return to full video player"
+                                            "Video thumbnail, return"
                                     }
                                     .clickable(role = Role.Button) {
                                         islandTouched++
@@ -737,12 +737,7 @@ fun MiniVideoPlayer(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = if (canReturn) {
-                        Modifier
-                            .semantics(mergeDescendants = true) {
-                                contentDescription =
-                                    "Return to full video player"
-                            }
-                            .clickable(role = Role.Button) {
+                        Modifier.clickable(role = Role.Button) {
                                 islandTouched++
                                 returnAction?.invoke(parked.mediaId)
                             }

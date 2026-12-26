@@ -336,10 +336,12 @@ object LyricsSearchPolicy {
             return LyricsSearchDecision.SKIP
         }
         if (settled != null) {
-            // Settled: the network door is shut unless this is
-            // the one unspent refinement upgrade. Cache still
-            // answers so a revisit shows the found lyrics.
-            return if (settled.canUpgradeTo(identity) &&
+            // Settled synced/instrumental: network door shut.
+            // A PLAIN verdict (2.1.25) is only a fallback: one
+            // synced search per face session stays owed, with
+            // the missed-cache stopping true-miss refetches.
+            return if ((settled.canUpgradeTo(identity) ||
+                settled.kind == LyricsSettledVerdict.Kind.PLAIN) &&
                 identity !in searchedIdentities
             ) {
                 LyricsSearchDecision.SEARCH

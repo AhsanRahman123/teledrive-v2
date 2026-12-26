@@ -234,9 +234,18 @@ class LyricsStore(root: File) {
             ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
             .orEmpty()
         val known = LyricsSourceIds.DEFAULT_ORDER
-        // Stored order first (known ids only), then any source the
-        // stored order predates, in the default order.
-        return (stored.filter { it in known } + known.filter { it !in stored }).distinct()
+        // Stored order first (known ids only); a source the
+        // stored order predates is inserted at its default
+        // position, not appended last (2.1.25: Better Lyrics
+        // must not land behind every old source for existing
+        // installs).
+        val merged = stored.filter { it in known }.toMutableList()
+        for ((index, sourceId) in known.withIndex()) {
+            if (sourceId !in merged) {
+                merged.add(index.coerceAtMost(merged.size), sourceId)
+            }
+        }
+        return merged.distinct()
     }
 
     fun setSourceOrder(order: List<String>) {
@@ -305,6 +314,7 @@ class LyricsStore(root: File) {
  *  local file). YouTube Music's own source is excluded by the spec. */
 object LyricsSourceIds {
     const val LOCAL = "local"
+    const val BETTER_LYRICS = "betterlyrics"
     const val LIMUSIC = "limusic"
     const val UNISON = "unison"
     const val LYRICS_PLUS = "lyricsplus"
@@ -314,12 +324,19 @@ object LyricsSourceIds {
     const val QQ = "qq"
     const val KUGOU = "kugou"
 
+    // ytm-rs chain (2.1.25): Better Lyrics (its unified API
+    // fronts BinLyrics/binimum + QQ/Kugou providers), Unison,
+    // LyricsPlus, QQ, LRCLIB, then Netease/Kugou. YouTube
+    // Music's own source needs a video id Telegram files do
+    // not have — named limit, never faked.
     val DEFAULT_ORDER: List<String> = listOf(
-        LIMUSIC, UNISON, LYRICS_PLUS, LRC_RED, LRCLIB, NETEASE, QQ, KUGOU
+        BETTER_LYRICS, UNISON, LYRICS_PLUS, QQ, LRCLIB,
+        NETEASE, KUGOU, LIMUSIC, LRC_RED
     )
 
     val LABELS: Map<String, String> = mapOf(
         LOCAL to "Your synced lyrics",
+        BETTER_LYRICS to "Better Lyrics",
         LIMUSIC to "Limusic Lyrics",
         UNISON to "Unison",
         LYRICS_PLUS to "LyricsPlus",

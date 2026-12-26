@@ -445,9 +445,21 @@ object LyricsSelector {
             } else {
                 LyricsMatch.gapBucket(meta.durationMs, document.declaredLengthMs)
             }
+        // 2.1.25 synced-first (always-plain root cause): the
+        // old gap-first ranking let an exact-duration PLAIN
+        // document beat every synced cut whose declared
+        // length was unknown (Unison/LyricsPlus shape) or a
+        // few seconds off — plain won by construction. A
+        // validated synced cut (5 s display gate already
+        // applied) now always outranks plain; duration gap
+        // only ranks synced cuts against each other, so the
+        // exact cut still beats a word-timed wrong cut.
+        fun syncedTier(document: LyricsDocument): Int =
+            if (document.instrumental || document.isSynced) 0 else 1
         return found.withIndex()
             .minWithOrNull(
                 compareBy(
+                    { syncedTier(it.value) },
                     { gapBucket(it.value) },
                     { kindScore(it.value) },
                     { it.index }

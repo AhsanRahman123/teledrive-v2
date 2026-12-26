@@ -97,8 +97,11 @@ class LyricsSync2116Test {
         val exactPlain = LyricsParser.parse(
             "plain line one\nplain line two", LyricsSourceIds.LRCLIB
         ).copy(declaredLengthMs = 269_000L)
+        // 2.1.25 synced-first: exact-duration plain no longer
+        // beats a validated word-synced cut (always-plain
+        // root cause); gap ranks synced cuts only.
         assertEquals(
-            exactPlain,
+            unknownWord,
             LyricsSelector.choose(
                 listOf(unknownWord, exactPlain),
                 preferWord = true, meta = meta

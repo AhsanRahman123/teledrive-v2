@@ -254,6 +254,65 @@ class LrclibClient : LyricsClient {
     }
 }
 
+
+// ---------------------------------------------------------------- Better Lyrics
+
+/**
+ * Better Lyrics unified API (2.1.25, ytm-rs chain head):
+ * GET api.betterlyrics.org/getLyrics?s&a&al&d returns TTML
+ * with syllable timing in the `ttml` field; its providers
+ * include BinLyrics/binimum. Always send album+duration —
+ * the cache key includes both and a request without them
+ * often misses and returns 401 without a key (docs).
+ */
+class BetterLyricsClient : LyricsClient {
+
+    override val sourceId: String = LyricsSourceIds.BETTER_LYRICS
+
+    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? {
+        val params = buildList {
+            add("s=${LyricsHttp.encode(meta.title)}")
+            add("a=${LyricsHttp.encode(meta.artist)}")
+            add("al=${LyricsHttp.encode(meta.album)}")
+            add("d=${(meta.durationMs / 1000).coerceAtLeast(0)}")
+        }.joinToString("&")
+        val root = parseJson(
+            LyricsHttp.get("https://api.betterlyrics.org/getLyrics?$params")
+        ).obj() ?: return null
+        return betterLyricsDocument(root, meta)
+    }
+}
+
+internal fun betterLyricsDocument(
+    root: JsonObject,
+    meta: TrackMetadata
+): LyricsDocument? {
+        val ttml = root.str("ttml")
+        val raw = ttml.ifBlank { root.str("lyrics") }
+        if (raw.isBlank()) return null
+        val parsed = LyricsParser.parse(
+            raw, LyricsSourceIds.BETTER_LYRICS
+        )
+        if (parsed.lines.isEmpty()) return null
+        // Stamp the queried identity: the TTML body rarely
+        // declares title/artist/length, and an identity-less
+        // synced cut can never pass strict validation or be
+        // cached as this song's truth.
+        return parsed.copy(
+            title = parsed.title.ifBlank { meta.title },
+            artist = parsed.artist.ifBlank { meta.artist },
+            album = parsed.album.ifBlank { meta.album },
+            declaredLengthMs = if (parsed.declaredLengthMs > 0) {
+                parsed.declaredLengthMs
+            } else {
+                meta.durationMs
+            }
+        ).takeIf {
+            LyricsMatch.validate(meta, it, strictDuration = false)
+                .accepted
+        }
+}
+
 // ---------------------------------------------------------------- Unison
 
 class UnisonClient : LyricsClient {
@@ -307,7 +366,20 @@ class UnisonClient : LyricsClient {
         val raw = data.str("lyrics")
         if (raw.isBlank()) return null
         // Unison stores TTML / LRC / plain; the parser auto-detects.
-        return LyricsParser.parse(raw, sourceId)
+        // Stamp declared identity/duration (2.1.25): without it
+        // a word-synced Unison cut ranked as unknown-duration
+        // and lost to exact-duration plain text.
+        val parsed = LyricsParser.parse(raw, sourceId)
+        return parsed.copy(
+            title = parsed.title.ifBlank { data.str("song") },
+            artist = parsed.artist.ifBlank { data.str("artist") },
+            album = parsed.album.ifBlank { data.str("album") },
+            declaredLengthMs = if (parsed.declaredLengthMs > 0) {
+                parsed.declaredLengthMs
+            } else {
+                data.long("duration") * 1000
+            }
+        )
     }
 }
 
@@ -688,7 +760,7 @@ class LyricsService(
 
     private fun evictCached(fileId: String, sourceId: String) {
         memoryCache.remove("$fileId|$sourceId")
-        evictCached(fileId, sourceId)
+        store.evictCached(fileId, sourceId)
     }
 
     /**
@@ -740,6 +812,7 @@ class LyricsService(
         // arrival.
         val settled = if (forceRetry) null else store.settledVerdict(fileId)
         val networkAllowed = forceRetry || settled == null ||
+            settled.kind == LyricsSettledVerdict.Kind.PLAIN ||
             settled.canUpgradeTo(identity)
         // This search spends the upgrade when a settled verdict
         // already stood; a first/manual search leaves it unspent.
@@ -754,8 +827,19 @@ class LyricsService(
             val verdict = LyricsSettledVerdict.of(
                 resolution.document, identity, upgradeUsedAfter
             )
-            if (verdict.kind != LyricsSettledVerdict.Kind.NONE ||
-                !networkTimedOut
+            // 2.1.25 synced-first: plain is a fallback, never
+            // a settled final answer. Settling PLAIN locked
+            // songs into plain forever when the synced sources
+            // had merely timed out or not yet been tried with
+            // a refined identity; the per-source missed cache
+            // (7 d) still stops true misses being re-fetched
+            // on every play, and timed-out sources retry on
+            // the next play.
+            if (verdict.kind == LyricsSettledVerdict.Kind.SYNCED ||
+                verdict.kind ==
+                LyricsSettledVerdict.Kind.INSTRUMENTAL ||
+                (verdict.kind == LyricsSettledVerdict.Kind.NONE &&
+                    !networkTimedOut)
             ) {
                 store.setSettledVerdict(fileId, verdict)
             }
@@ -829,7 +913,7 @@ class LyricsService(
             // Cached plain lyrics do not answer an owed upgrade
             // search: the refined identity gets its one chance at
             // a synced cut, with the plain text kept as fallback.
-            val upgradeOwed = networkAllowed && settled != null &&
+            val upgradeOwed = networkAllowed &&
                 chosen != null && !chosen.isSynced &&
                 !chosen.instrumental && override == null
             if (chosen != null && !upgradeOwed) {
@@ -1033,7 +1117,14 @@ class LyricsService(
                             // what arrived.
                             graceDeadlineMs =
                                 System.currentTimeMillis() +
-                                    SYNCED_GRACE_MS
+                                    if (document.kind ==
+                                        LyricsKind.LINE &&
+                                        store.preferWordByWord()
+                                    ) {
+                                        WORD_GRACE_MS
+                                    } else {
+                                        SYNCED_GRACE_MS
+                                    }
                         }
                     } else {
                         if (plainFallback == null) {
@@ -1180,7 +1271,13 @@ class LyricsService(
          *  already in flight. */
         const val SYNCED_GRACE_MS = 250L
 
+        /** Longer grace when a line-synced cut lands first
+         *  and a word-timed cut may still be in flight
+         *  (ytm-rs word-first); plain already shows. */
+        const val WORD_GRACE_MS = 1_500L
+
         fun defaultClients(): Map<String, LyricsClient> = mapOf(
+            LyricsSourceIds.BETTER_LYRICS to BetterLyricsClient(),
             LyricsSourceIds.LIMUSIC to UnavailableLyricsClient(LyricsSourceIds.LIMUSIC),
             LyricsSourceIds.UNISON to UnisonClient(),
             LyricsSourceIds.LYRICS_PLUS to LyricsPlusClient(),
