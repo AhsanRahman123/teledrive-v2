@@ -537,7 +537,13 @@ class Pc2125IslandTest {
             setContent { Host(dark = true) }
             waitForIdle()
             fake.offerFrame()
-            waitForIdle()
+            // Conversion runs on Dispatchers.Default; wait
+            // while collapsed so auto-collapse cannot fire.
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithContentDescription(
+                    "Background video"
+                ).fetchSemanticsNodes().isNotEmpty()
+            }
             onNodeWithContentDescription("Expand island")
                 .assertHasClickAction()
             capture("island-video-01-pill-dark")
@@ -548,13 +554,12 @@ class Pc2125IslandTest {
             onNodeWithContentDescription("Seek").assertIsDisplayed()
             onNodeWithContentDescription("Volume")
                 .assertIsDisplayed()
-            // Live frame drawn, not the placeholder icon
-            // (conversion runs on Dispatchers.Default).
-            waitUntil(timeoutMillis = 5_000) {
+            // Live frame drawn, not the placeholder icon.
+            assertTrue(
                 onAllNodesWithContentDescription(
                     "Background video"
                 ).fetchSemanticsNodes().isNotEmpty()
-            }
+            )
             capture("island-video-02-card-dark")
             onNodeWithContentDescription(
                 "Play or pause background video"
