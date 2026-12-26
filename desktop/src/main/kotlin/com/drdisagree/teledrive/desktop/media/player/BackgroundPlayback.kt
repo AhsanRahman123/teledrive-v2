@@ -643,7 +643,7 @@ fun MiniVideoPlayer(
                                 }
                                 .clickable(role = Role.Button) {
                                     islandTouched++
-                                    returnAction(parked.mediaId)
+                                    returnAction?.invoke(parked.mediaId)
                                 }
                         } else {
                             Modifier
@@ -678,7 +678,7 @@ fun MiniVideoPlayer(
                                     }
                                     .clickable(role = Role.Button) {
                                         islandTouched++
-                                        returnAction(parked.mediaId)
+                                        returnAction?.invoke(parked.mediaId)
                                     }
                             } else {
                                 Modifier
@@ -704,7 +704,7 @@ fun MiniVideoPlayer(
                                     }
                                     .clickable(role = Role.Button) {
                                         islandTouched++
-                                        returnAction(parked.mediaId)
+                                        returnAction?.invoke(parked.mediaId)
                                     }
                             } else {
                                 Modifier
@@ -736,7 +736,7 @@ fun MiniVideoPlayer(
                             }
                             .clickable(role = Role.Button) {
                                 islandTouched++
-                                returnAction(parked.mediaId)
+                                returnAction?.invoke(parked.mediaId)
                             }
                     } else {
                         Modifier
